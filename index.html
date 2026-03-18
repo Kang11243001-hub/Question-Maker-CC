@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 影片重點擷取與出題系統</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#4f46e5',
+                        secondary: '#10b981',
+                        dark: '#0f172a'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Segoe UI', 'Microsoft JhengHei', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #0f172a;
+            background-image: radial-gradient(circle at 50% 0%, #1e293b 0%, #0f172a 100%);
+            min-height: 100vh;
+        }
+
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #4f46e5;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            0% {
+                transform: rotate(0deg);
+            }
+
+            100% {
+                transform: rotate(360deg);
+            }
+        }
+
+        .fade-in {
+            animation: fadeIn 0.5s ease-in;
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .progress-bar-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #4f46e5, #10b981, #4f46e5);
+            background-size: 200% 100%;
+            width: 0%;
+            transition: width 0.3s ease;
+            animation: gradient-shift 2s linear infinite;
+        }
+
+        @keyframes gradient-shift {
+            0% {
+                background-position: 100% 0;
+            }
+
+            100% {
+                background-position: -100% 0;
+            }
+        }
+    </style>
+</head>
+
+<body class="text-slate-800 h-screen flex flex-col">
+
+    <header
+        class="bg-dark/80 backdrop-blur-md text-white p-6 shadow-lg flex items-center justify-between sticky top-0 z-50 border-b border-indigo-500/30">
+        <div class="flex items-center gap-3">
+            <i class="fa-solid fa-brain text-secondary text-3xl"></i>
+            <h1
+                class="text-2xl font-bold tracking-wider bg-clip-text text-transparent bg-gradient-to-r from-white to-slate-400">
+                Video2Quiz AI
+            </h1>
+        </div>
+        <div class="hidden sm:block text-sm font-medium text-slate-300">智慧影片重點與測驗生成引擎</div>
+    </header>
+
+    <main class="flex-grow container mx-auto px-4 py-8 max-w-5xl flex flex-col gap-8">
+        <section class="glass-panel rounded-2xl shadow-2xl p-8 transform transition hover:-translate-y-1 duration-300">
+            <h2 class="text-2xl font-bold mb-6 flex items-center gap-3 text-slate-800">
+                <i class="fa-brands fa-youtube text-red-500 fa-lg"></i>
+                輸入 YouTube 影片來源
+            </h2>
+            <div class="flex flex-col md:flex-row gap-4">
+                <input type="text" id="videoUrl" placeholder="貼上 YouTube 影片網址 (例如: https://www.youtube.com/watch?v=...)"
+                    class="flex-grow px-5 py-4 text-lg rounded-xl border-2 border-slate-200 focus:outline-none focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 transition shadow-inner">
+                <button onclick="processVideo()" id="processBtn"
+                    class="bg-gradient-to-r from-primary to-indigo-600 hover:from-indigo-600 hover:to-indigo-800 text-white px-8 py-4 rounded-xl font-bold text-lg shadow-lg transition-all flex items-center justify-center gap-3 whitespace-nowrap transform hover:scale-[1.02] active:scale-[0.98]">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                    開始生成題目
+                </button>
+            </div>
+        </section>
+
+        <section id="processingState"
+            class="hidden glass-panel rounded-2xl shadow-xl p-12 text-center flex-col items-center justify-center fade-in">
+            <div id="loaderAnim" class="loader mb-6"></div>
+            <h3 class="text-2xl font-bold text-slate-800" id="loadingText">正在準備中...</h3>
+            <p class="text-slate-500 mt-2" id="loadingSubText">正在解析影片，這可能需要幾十秒的時間</p>
+
+            <div id="progressContainer" class="w-full max-w-md mt-8">
+                <div class="h-2 w-full bg-slate-200 rounded-full overflow-hidden">
+                    <div class="progress-bar-fill" id="progressBarFill"></div>
+                </div>
+                <div class="text-xs text-slate-400 mt-2 text-right font-mono" id="progressPercent">0%</div>
+            </div>
+
+            <p id="errorBox"
+                class="text-red-500 mt-6 font-bold hidden bg-red-50 p-4 rounded-lg w-full max-w-2xl border border-red-200">
+            </p>
+        </section>
+
+        <section id="resultsSection" class="hidden flex-col gap-6 fade-in">
+            <div
+                class="flex flex-col sm:flex-row items-center justify-between glass-panel rounded-2xl shadow-lg p-6 gap-4">
+                <div>
+                    <h2 class="text-xl font-semibold text-green-600 flex items-center gap-2">
+                        <i class="fa-solid fa-circle-check"></i> 出題完成！
+                    </h2>
+                    <p class="text-slate-500 mt-1">共生成了 <span id="qCount" class="font-bold text-primary">0</span> 道題目。
+                    </p>
+                </div>
+                <button onclick="downloadExcel()"
+                    class="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-8 py-3 rounded-xl font-bold shadow-lg transition-all flex items-center gap-3 transform hover:scale-105">
+                    <i class="fa-solid fa-file-excel text-xl"></i>
+                    匯出 Excel
+                </button>
+            </div>
+
+            <div class="glass-panel rounded-2xl shadow-lg overflow-hidden">
+                <div
+                    class="bg-indigo-50/80 border-b border-indigo-100 p-5 font-bold text-indigo-900 flex items-center gap-3 text-lg">
+                    <i class="fa-solid fa-list-ul"></i> 題目預覽
+                </div>
+                <div class="p-6">
+                    <div id="questionsContainer" class="flex flex-col gap-6"></div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        let globalQuestions = [];
+
+        async function processVideo() {
+            const videoUrl = document.getElementById('videoUrl').value.trim();
+            if (!videoUrl) {
+                alert('請輸入 YouTube 影片網址！');
+                return;
+            }
+
+            // 取得 UI 元素
+            const processBtn = document.getElementById('processBtn');
+            const processingState = document.getElementById('processingState');
+            const resultsSection = document.getElementById('resultsSection');
+            const errorBox = document.getElementById('errorBox');
+
+            // 取得動畫與文字元素 (確保錯誤時可隱藏、重試時可顯示)
+            const loaderAnim = document.getElementById('loaderAnim');
+            const loadingText = document.getElementById('loadingText');
+            const loadingSubText = document.getElementById('loadingSubText');
+            const progressContainer = document.getElementById('progressContainer');
+            const fileFill = document.getElementById('progressBarFill');
+            const percentText = document.getElementById('progressPercent');
+
+            // 切換初始 UI 狀態
+            processBtn.disabled = true;
+            resultsSection.classList.add('hidden');
+            errorBox.classList.add('hidden');
+
+            // 顯示載入區塊與所有動畫
+            processingState.classList.remove('hidden');
+            processingState.classList.add('flex');
+            loaderAnim.classList.remove('hidden');
+            loadingText.classList.remove('hidden');
+            loadingSubText.classList.remove('hidden');
+            progressContainer.classList.remove('hidden');
+
+            // 初始化進度條狀態
+            let progress = 0;
+            fileFill.style.width = '0%';
+            percentText.innerText = '0%';
+            loadingText.innerText = '正在準備中...';
+
+            const progressInterval = setInterval(() => {
+                if (progress < 90) progress += Math.random() * 5;
+                fileFill.style.width = `${progress}%`;
+                percentText.innerText = `${Math.floor(progress)}%`;
+
+                if (progress > 10 && progress < 40) loadingText.innerText = '正在擷取影片字幕...';
+                if (progress >= 40 && progress < 80) loadingText.innerText = 'AI 正在思考題目...';
+            }, 800);
+
+            try {
+                const response = await fetch('http://127.0.0.1:8080/api/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ video_url: videoUrl })
+                });
+
+                // 處理非預期回應 (防止 response.json() 報錯)
+                let data;
+                try {
+                    data = await response.json();
+                } catch (err) {
+                    throw new Error(`伺服器回應異常 (HTTP ${response.status})，請確認後端是否正確運作。`);
+                }
+
+                if (!response.ok) throw new Error(data.detail || '伺服器錯誤');
+
+                globalQuestions = data.questions;
+
+                // 結束動畫
+                clearInterval(progressInterval);
+                fileFill.style.width = '100%';
+                percentText.innerText = '100%';
+
+                setTimeout(() => {
+                    renderQuestions(globalQuestions);
+                    processingState.classList.add('hidden');
+                    resultsSection.classList.remove('hidden');
+                    document.getElementById('qCount').innerText = globalQuestions.length;
+                }, 500);
+
+            } catch (error) {
+                clearInterval(progressInterval);
+
+                // 發生錯誤時：隱藏轉圈圈與進度條，只顯示錯誤對話框
+                loaderAnim.classList.add('hidden');
+                loadingText.classList.add('hidden');
+                loadingSubText.classList.add('hidden');
+                progressContainer.classList.add('hidden');
+
+                // 友善的錯誤提示
+                let errMsg = error.message;
+                if (errMsg.includes('Failed to fetch')) {
+                    errMsg = '無法連線到伺服器，請確認後端 API (http://127.0.0.1:8080) 是否已成功啟動。';
+                }
+
+                errorBox.innerText = `錯誤: ${errMsg}`;
+                errorBox.classList.remove('hidden');
+            } finally {
+                processBtn.disabled = false;
+            }
+        }
+
+        function renderQuestions(questions) {
+            const container = document.getElementById('questionsContainer');
+            // 若沒有題目，顯示空狀態
+            if (!questions || questions.length === 0) {
+                container.innerHTML = `<p class="text-center text-slate-500 py-4">沒有生成任何題目。</p>`;
+                return;
+            }
+
+            container.innerHTML = questions.map((q, i) => `
+                <div class="border border-slate-200 rounded-xl p-6 bg-white shadow-sm">
+                    <h4 class="font-bold text-lg mb-4 text-slate-800">
+                        <span class="bg-indigo-100 text-indigo-700 px-2 py-1 rounded mr-2">Q${i + 1}</span>
+                        ${q.question || '未提供題目'}
+                    </h4>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+                        ${['A', 'B', 'C', 'D'].map(opt => `
+                            <div class="p-3 rounded-lg border ${q.answer === opt ? 'bg-emerald-50 border-emerald-400 text-emerald-900' : 'bg-slate-50 border-slate-100'}">
+                                <strong>(${opt})</strong> ${q['option' + opt] || ''}
+                            </div>
+                        `).join('')}
+                    </div>
+                    <div class="bg-blue-50 p-4 rounded-lg text-sm">
+                        <p class="text-blue-800 font-bold mb-1">【正確答案：${q.answer || '未知'}】</p>
+                        <p class="text-slate-600">解析：${q.explanation || '無解析'}</p>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function downloadExcel() {
+            if (globalQuestions.length === 0) {
+                alert('目前沒有題目可以匯出！');
+                return;
+            }
+            try {
+                const data = globalQuestions.map((q, i) => ({
+                    "題號": i + 1,
+                    "題目": q.question,
+                    "A": q.optionA, "B": q.optionB, "C": q.optionC, "D": q.optionD,
+                    "答案": q.answer,
+                    "解析": q.explanation
+                }));
+                const ws = XLSX.utils.json_to_sheet(data);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "Quiz");
+
+                const fileName = `Quiz_${new Date().getTime()}.xlsx`;
+                XLSX.writeFile(wb, fileName);
+            } catch (error) {
+                alert('匯出 Excel 時發生錯誤: ' + error.message);
+            }
+        }
+    </script>
+</body>
+
+</html>
